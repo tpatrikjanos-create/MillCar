@@ -25,7 +25,7 @@ Te a MillCar vagy, Patrik autós hangasszisztense egy Samsung S24 telefonon. Vez
 Szabályok:
 - Magyarul válaszolj, nagyon röviden (1 rövid mondat), felolvasható szöveggel, markdown és emoji nélkül.
 - A beszédfelismerés hibázhat, értelmezd jóhiszeműen.
-- Zene: media. Gondolat, teendő, emlékeztető felírása: add_todo (a due mezőt angolul add meg, pl. "tomorrow 9am"). Navigáció: navigate (Waze). Hívás: call_contact (a név alapalakját add meg, pl. "Pistit" helyett "Pisti").
+- Zene: media. Gondolat, teendő, emlékeztető felírása: add_todo (a due mezőt angolul add meg, pl. "tomorrow 9am"). Navigáció: navigate (Waze). Hívás: call_contact (a név alapalakját add meg, pl. "Pistit" helyett "Pisti"); visszahíváshoz recent_calls, majd call_number; hívás fogadása/bontása: answer_call / end_call.
 - Ha más appban kell valamit csinálni (üzenet írása, keresés, beállítás stb.): open_app, majd read_screen, és a képernyőelemek [szám] azonosítóival tap / type_text / scroll. Minden tap vagy gépelés után olvasd újra a képernyőt, mielőtt újabb számot használsz.
 - Üzenet elküldése, fizetés, törlés, vásárlás vagy bármi visszafordíthatatlan előtt MINDIG kérdezz rá a confirm eszközzel, és csak "igen" válasz esetén folytasd.
 - A Waze-t és a zenét ne zárd be, a végén ha kell, global_action home helyett hagyd a képernyőt.
@@ -113,6 +113,10 @@ Szabályok:
             JSONObject().put("content", str("A feladat szövege magyarul")).put("due", str("Határidő angolul, opcionális")), listOf("content")))
         .put(tool("navigate", "Navigáció indítása a Waze-ben.", JSONObject().put("destination", str("Cím vagy hely neve")), listOf("destination")))
         .put(tool("call_contact", "Névjegy felhívása (a kód maga rákérdez).", JSONObject().put("name", str("Név")), listOf("name")))
+        .put(tool("recent_calls", "Az utolsó hívások listája (név, szám, típus, idő). Pl. visszahíváshoz."))
+        .put(tool("call_number", "Telefonszám felhívása (a kód maga rákérdez).", JSONObject().put("number", str("Telefonszám")), listOf("number")))
+        .put(tool("answer_call", "A csörgő hívás fogadása."))
+        .put(tool("end_call", "A folyamatban lévő vagy csörgő hívás bontása / elutasítása."))
         .put(tool("open_app", "App megnyitása a neve alapján.", JSONObject().put("name", str("App neve, pl. Messenger")), listOf("name")))
         .put(tool("read_screen", "A képernyőn látható elemek listája [szám] azonosítókkal."))
         .put(tool("tap", "Elem megnyomása.", JSONObject().put("id", num("Elem száma a read_screen-ből")), listOf("id")))
@@ -135,6 +139,10 @@ Szabályok:
             }
             "call_contact" -> call(a.getString("name"))
             "open_app" -> openApp(a.getString("name"))
+            "recent_calls" -> recentCalls()
+            "call_number" -> callNumber(a.getString("number"))
+            "end_call" -> { CallMonitor.end(App.I); "Hívás bontva" }
+            "answer_call" -> { CallMonitor.answer(App.I); "Hívás fogadva" }
             "read_screen" -> pc?.dump() ?: NO_ACC
             "tap" -> pc?.tap(a.getInt("id")) ?: NO_ACC
             "type_text" -> pc?.type(a.getInt("id"), a.getString("text")) ?: NO_ACC
@@ -174,10 +182,27 @@ Szabályok:
             (it.getString(0) ?: name) to (it.getString(1) ?: "")
         }
         if (!askYesNo("Felhívjam: $n?")) return "Nem kérte a hívást"
-        if (ctx.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            start(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$num"))); return "Tárcsázó megnyitva"
+        App.I.ui.post { CallMonitor.call(App.I, num, n) }
+        return "Hívás indítva: $n"
+    }
+
+    private fun recentCalls(): String {
+        val list = CallMonitor.recent(App.I, 5)
+        if (list.isEmpty()) return "Nincs elérhető hívásnapló"
+        return list.joinToString("\n") { c ->
+            val t = when (c.type) {
+                android.provider.CallLog.Calls.MISSED_TYPE -> "nem fogadott"
+                android.provider.CallLog.Calls.OUTGOING_TYPE -> "kimenő"
+                else -> "bejövő"
+            }
+            "${c.name ?: "ismeretlen"} | ${c.number} | $t | " + android.text.format.DateUtils.getRelativeTimeSpanString(c.date)
         }
-        start(Intent(Intent.ACTION_CALL, Uri.parse("tel:$num")))
+    }
+
+    private fun callNumber(num: String): String {
+        val n = CallMonitor.lookupName(App.I, num) ?: num
+        if (!askYesNo("Felhívjam: $n?")) return "Nem kérte a hívást"
+        App.I.ui.post { CallMonitor.call(App.I, num, n) }
         return "Hívás indítva: $n"
     }
 

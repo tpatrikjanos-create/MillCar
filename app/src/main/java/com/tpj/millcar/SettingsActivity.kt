@@ -16,6 +16,8 @@ import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.provider.ContactsContract
 import android.widget.TextView
 import android.widget.Toast
 
@@ -32,6 +34,22 @@ class SettingsActivity : Activity() {
             val p = dp(16); setPadding(p, p, p, p)
         }
         setContentView(ScrollView(this).apply { setBackgroundColor(BG); addView(box) })
+
+        head("Megjelenés")
+        val preview = add(LayoutPreview(this))
+        slider("Zenepanel szélessége", 14, 45, (Layout.musicFrac * 100).toInt(), "%") { v ->
+            preview.music = v / 100f; preview.invalidate(); App.I.setPref("music_frac", (v / 100f).toString())
+        }
+        slider("Alsó sáv magassága", 10, 32, (Layout.dockFrac * 100).toInt(), "%") { v ->
+            preview.dock = v / 100f; preview.invalidate(); App.I.setPref("dock_frac", (v / 100f).toString())
+        }
+        slider("Waze és a keretben futó appok mérete", 45, 100, (Layout.appScale * 100).toInt(), "%") { v ->
+            preview.scale = v / 100f; preview.invalidate(); App.I.setPref("app_scale", (v / 100f).toString())
+        }
+
+        head("Kezdőoldal és telefon")
+        add(button("Kezdőoldal appjai (kipipálás)") { pickHomeApps() })
+        add(button("Kedvenc névjegyek (kipipálás)") { pickFavorites() })
 
         head("Autó Bluetooth")
         carTv = add(label("", 14f, DIM))
@@ -58,10 +76,12 @@ class SettingsActivity : Activity() {
 
         head("Engedélyek")
         statusTv = add(label("", 14f, DIM))
-        add(button("1. Alap engedélyek (BT, mikrofon, hely, névjegyek, hívás)") {
+        add(button("1. Alap engedélyek (BT, mikrofon, hely, névjegyek, hívás, hívásnapló)") {
             requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.RECORD_AUDIO,
                 Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.READ_CONTACTS,
-                Manifest.permission.CALL_PHONE, Manifest.permission.POST_NOTIFICATIONS), 1)
+                Manifest.permission.CALL_PHONE, Manifest.permission.POST_NOTIFICATIONS,
+                Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.ANSWER_PHONE_CALLS), 1)
         })
         add(button("2. Megjelenítés más appok felett (automatikus indításhoz)") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
@@ -99,6 +119,8 @@ class SettingsActivity : Activity() {
             "${ok(perm(Manifest.permission.RECORD_AUDIO))} Mikrofon",
             "${ok(perm(Manifest.permission.ACCESS_FINE_LOCATION))} Hely (sebesség)",
             "${ok(perm(Manifest.permission.READ_CONTACTS))} Névjegyek",
+            "${ok(perm(Manifest.permission.READ_CALL_LOG))} Hívásnapló",
+            "${ok(perm(Manifest.permission.ANSWER_PHONE_CALLS))} Hívás fogadása / bontása",
             "${ok(Settings.canDrawOverlays(this))} Más appok felett",
             "${ok(nm.isNotificationListenerAccessGranted(ComponentName(this, NotifListener::class.java)))} Értesítés-hozzáférés",
             "${ok(PhoneControlService.I != null)} Telefonvezérlés",
@@ -125,6 +147,60 @@ class SettingsActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { refresh() }
+
+    private fun slider(title: String, min: Int, max: Int, value: Int, unit: String, onChange: (Int) -> Unit) {
+        val tv = add(label("$title: $value$unit", 15f, DIM))
+        add(SeekBar(this).apply {
+            this.min = min; this.max = max; progress = value.coerceIn(min, max)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, v: Int, fromUser: Boolean) { tv.text = "$title: $v$unit"; onChange(v) }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        })
+    }
+
+    private fun pickHomeApps() {
+        val pm = packageManager
+        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .filter { it.first != packageName }.distinctBy { it.first }.sortedBy { it.second.lowercase() }
+        val chosen = Home.apps(this).toMutableSet()
+        AlertDialog.Builder(this).setTitle("Kezdőoldal appjai")
+            .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), apps.map { it.first in chosen }.toBooleanArray()) { _, i, on ->
+                if (on) chosen.add(apps[i].first) else chosen.remove(apps[i].first)
+            }
+            .setPositiveButton("Mentés") { _, _ ->
+                App.I.setPref("home_apps", apps.map { it.first }.filter { it in chosen }.joinToString(","))
+            }
+            .setNegativeButton("Mégse", null).show()
+    }
+
+    private fun pickFavorites() {
+        if (checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS), 3); return
+        }
+        val list = mutableListOf<Pair<String, String>>()
+        contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+            null, null, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")?.use {
+            while (it.moveToNext()) {
+                val n = it.getString(0) ?: continue
+                val num = it.getString(1) ?: continue
+                if (list.none { e -> e.first == n }) list.add(n to num)
+            }
+        }
+        if (list.isEmpty()) { Toast.makeText(this, "Nincs névjegy", Toast.LENGTH_LONG).show(); return }
+        val chosen = CallMonitor.favorites().map { it.first }.toMutableSet()
+        AlertDialog.Builder(this).setTitle("Kedvenc névjegyek")
+            .setMultiChoiceItems(list.map { it.first }.toTypedArray(), list.map { it.first in chosen }.toBooleanArray()) { _, i, on ->
+                if (on) chosen.add(list[i].first) else chosen.remove(list[i].first)
+            }
+            .setPositiveButton("Mentés") { _, _ ->
+                App.I.setPref("fav_contacts", list.filter { it.first in chosen }.joinToString("\n") { "${it.first}\t${it.second}" })
+            }
+            .setNegativeButton("Mégse", null).show()
+    }
 
     private fun head(s: String) { add(label(s, 20f).apply { setPadding(0, dp(18), 0, 0) }) }
 
