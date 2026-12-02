@@ -11,8 +11,8 @@ android {
         applicationId = "com.tpj.millcar"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 3
+        versionName = "0.3"
     }
 
     // Saját, fix kulcs: így minden új APK frissíteni tudja az előzőt.
@@ -45,4 +45,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    buildFeatures { aidl = true }
+}
+
+dependencies {
+    // Shizuku: shell-jogú háttérfolyamat a virtuális kijelzőhöz (Waze a keretben)
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

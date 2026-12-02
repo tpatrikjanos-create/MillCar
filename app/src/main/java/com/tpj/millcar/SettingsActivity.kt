@@ -23,19 +23,7 @@ class SettingsActivity : Activity() {
     private lateinit var box: LinearLayout
     private lateinit var statusTv: TextView
     private lateinit var carTv: TextView
-    private lateinit var wazeTv: TextView
-
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(rc: Int, res: Int, data: Intent?) {
-        super.onActivityResult(rc, res, data)
-        val uri = data?.data
-        if (rc == 10 && res == RESULT_OK && uri != null) {
-            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-            App.I.setPref("bg_uri", uri.toString())
-            App.main?.loadBackground()
-            refresh()
-        }
-    }
+    private lateinit var shTv: TextView
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -49,19 +37,12 @@ class SettingsActivity : Activity() {
         carTv = add(label("", 14f, DIM))
         add(button("Eszköz kiválasztása") { pickCar() })
 
-        head("Megjelenés")
-        add(button("Háttérkép választása a galériából") {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 10)
-        })
-        add(button("Háttérkép törlése") { App.I.setPref("bg_uri", ""); App.main?.loadBackground(); refresh() })
-
-        head("Waze elhelyezése")
-        wazeTv = add(label("", 14f, DIM))
-        add(button("Lebegő ablak / osztott képernyő váltás") {
-            App.I.setPref("waze_mode", if (App.I.pref("waze_mode", "float") == "float") "split" else "float"); refresh()
-        })
-        add(button("Root használata be / ki") {
-            App.I.setPref("use_root", if (App.I.pref("use_root", "1") == "1") "0" else "1"); refresh()
+        head("Waze a keretben (Shizuku)")
+        shTv = add(label("", 14f, DIM))
+        add(button("Shizuku engedély kérése") { WazeHost.requestPermission(); App.I.ui.postDelayed({ refresh() }, 800) })
+        add(button("Shizuku megnyitása") {
+            packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { startActivity(it) }
+                ?: Toast.makeText(this, "A Shizuku nincs telepítve", Toast.LENGTH_LONG).show()
         })
 
         head("Kulcsok")
@@ -108,9 +89,8 @@ class SettingsActivity : Activity() {
     private fun refresh() {
         val car = App.I.pref("car_name")
         carTv.text = if (car.isEmpty()) "Nincs kiválasztva" else "Kiválasztva: $car"
-        wazeTv.text = (if (App.I.pref("waze_mode", "float") == "float") "Mód: lebegő ablak" else "Mód: osztott képernyő") +
-            (if (App.I.pref("use_root", "1") == "1") " · root: be" else " · root: ki") +
-            (if (App.I.pref("bg_uri").isNotEmpty()) " · van háttérkép" else "")
+        val svcSt = runCatching { WazeHost.svc?.status() }.getOrNull()
+        shTv.text = "Shizuku: ${WazeHost.state()}" + (if (svcSt != null) "\nKijelző: $svcSt" else "")
         fun ok(b: Boolean) = if (b) "✓" else "✗"
         fun perm(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
         val nm = getSystemService(NotificationManager::class.java)

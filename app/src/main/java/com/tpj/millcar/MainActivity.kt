@@ -1,61 +1,74 @@
 package com.tpj.millcar
 
-import android.Manifest
 import android.app.Activity
-import android.app.ActivityOptions
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
-import android.content.res.Configuration
-import android.graphics.ImageDecoder
-import android.graphics.PorterDuff
-import android.graphics.Rect
-import android.location.LocationListener
-import android.location.LocationManager
-import android.net.Uri
+import android.graphics.Canvas
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.media.MediaMetadata
+import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.concurrent.thread
-import kotlin.math.max
-import kotlin.math.roundToInt
 
-/** CarPlay-szerű felület: bal oldalsáv + kezdőképernyő (app-rács) vagy vezetés nézet (Waze + kártyák). */
+/**
+ * Liquid glass autós felület:
+ *  - balra/fent: az appokat (Waze) egy virtuális kijelzőn futtató keret (Shizuku)
+ *  - jobbra: átméretezhető zenepanel
+ *  - alul: átméretezhető ikonsáv
+ * A fogantyúkkal húzva a panelek mérete és bennük az ikonok/szövegek arányosan változnak.
+ */
 class MainActivity : Activity() {
     private val M = LinearLayout.LayoutParams.MATCH_PARENT
-    private val W = LinearLayout.LayoutParams.WRAP_CONTENT
 
-    private lateinit var bg: ImageView
-    private lateinit var clock: TextView
-    private lateinit var speed: TextView
-    private lateinit var home: View
-    private lateinit var drive: View
-    private lateinit var wazeSlot: FrameLayout
-    private lateinit var turnTitle: TextView
-    private lateinit var turnText: TextView
-    private lateinit var turnIcon: ImageView
-    private lateinit var title: TextView
-    private lateinit var artist: TextView
-    private lateinit var playBtn: TextView
-    private lateinit var dockPlay: TextView
+    private lateinit var root: LinearLayout
+    private lateinit var appPanel: GlassPanel
+    private lateinit var music: GlassPanel
+    private lateinit var dock: GlassPanel
+    private lateinit var tex: TextureView
+    private lateinit var overlay: LinearLayout
+    private lateinit var overlayText: TextView
+    private lateinit var overlayBtn: TextView
 
-    private val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+    // zenepanel
+    private lateinit var mBox: LinearLayout
+    private lateinit var art: ImageView
+    private lateinit var mTitle: TextView
+    private lateinit var mArtist: TextView
+    private lateinit var progress: ProgressLine
+    private lateinit var ctl: List<TextView>
+    private val dockItems = mutableListOf<Pair<TextView, TextView>>()
+
+    private var musicFrac = 0.28f
+    private var dockFrac = 0.19f
+
+    private var surface: Surface? = null
+    private var displayId = -1
+    private var started = false
+    private val dpi get() = resources.displayMetrics.densityDpi
+
     private val tick = object : Runnable {
-        override fun run() { clock.text = fmt.format(Date()); App.I.ui.postDelayed(this, 5000) }
-    }
-    private var lm: LocationManager? = null
-    private val locL = LocationListener { loc ->
-        speed.text = if (loc.hasSpeed()) "${(loc.speed * 3.6f).roundToInt()}\nkm/h" else ""
+        override fun run() { refreshProgress(); App.I.ui.postDelayed(this, 1000) }
     }
 
     override fun onCreate(b: Bundle?) {
@@ -63,277 +76,349 @@ class MainActivity : Activity() {
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         App.main = this
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        musicFrac = App.I.pref("music_frac", "0.28").toFloatOrNull() ?: 0.28f
+        dockFrac = App.I.pref("dock_frac", "0.19").toFloatOrNull() ?: 0.19f
         setContentView(build())
-        loadBackground()
-        if (b == null) { showDrive(); wazeSlot.post { launchWaze() } } else showHome()
+        WazeHost.onReady = { tryStart() }
+        WazeHost.onStateChange = { refreshOverlay() }
+        WazeHost.bind()
     }
 
-    // ---------------- felépítés ----------------
+    // ================= felépítés =================
 
     private fun build(): View {
-        val root = FrameLayout(this).apply { setBackgroundColor(BG) }
-        bg = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            alpha = 0.32f
-            setColorFilter(NEON, PorterDuff.Mode.MULTIPLY)
+        val frame = FrameLayout(this).apply { setBackgroundColor(BG) }
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = dp(4); setPadding(p, p, p, p)
+            clipChildren = false
         }
-        root.addView(bg, FrameLayout.LayoutParams(M, M))
+        frame.addView(root, FrameLayout.LayoutParams(M, M))
 
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row.addView(buildDock(), LinearLayout.LayoutParams(dp(118), M))
-        row.addView(View(this).apply { setBackgroundColor(NEON); alpha = 0.5f }, LinearLayout.LayoutParams(dp(1), M))
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
+        appPanel = GlassPanel(this).also { it.setContent(buildAppFrame(), 2) }
+        top.addView(appPanel, LinearLayout.LayoutParams(0, M, 1f))
+        top.addView(handle(vertical = true), LinearLayout.LayoutParams(dp(14), M))
+        music = GlassPanel(this).also { it.setContent(buildMusic(), 6) }
+        top.addView(music, LinearLayout.LayoutParams(0, M))
+        root.addView(top, LinearLayout.LayoutParams(M, 0, 1f))
 
-        val content = FrameLayout(this)
-        home = buildHome()
-        drive = buildDrive()
-        content.addView(home, FrameLayout.LayoutParams(M, M))
-        content.addView(drive, FrameLayout.LayoutParams(M, M))
-        row.addView(content, LinearLayout.LayoutParams(0, M, 1f))
-        root.addView(row, FrameLayout.LayoutParams(M, M))
-        return root
+        root.addView(handle(vertical = false), LinearLayout.LayoutParams(M, dp(14)))
+        dock = GlassPanel(this).also { it.setContent(buildDock(), 2) }
+        root.addView(dock, LinearLayout.LayoutParams(M, 0))
+
+        root.addOnLayoutChangeListener { _, l, t, r, bt, ol, ot, or_, ob ->
+            if (r - l != or_ - ol || bt - t != ob - ot) applySizes()
+        }
+        return frame
+    }
+
+    private fun buildAppFrame(): View {
+        val f = FrameLayout(this)
+        tex = TextureView(this).apply {
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(16).toFloat()) }
+            }
+            clipToOutline = true
+            surfaceTextureListener = texListener
+            setOnTouchListener { _, e -> sendTouch(e); true }
+        }
+        f.addView(tex, FrameLayout.LayoutParams(M, M))
+
+        overlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(0xFF0E0C10.toInt())
+        }
+        overlayText = label("Waze indítása…", 17f, DIM).apply { gravity = Gravity.CENTER; setPadding(dp(16), 0, dp(16), dp(12)) }
+        overlayBtn = button("Shizuku engedély", 16f) { overlayAction() }
+        overlay.addView(overlayText)
+        overlay.addView(overlayBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        f.addView(overlay, FrameLayout.LayoutParams(M, M))
+        return f
+    }
+
+    private fun buildMusic(): View {
+        mBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setOnClickListener { openInFrame(musicIntent()) }
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        art = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = neonBox(12, 0x30FF8A1E)
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
+        }
+        head.addView(art, LinearLayout.LayoutParams(dp(48), dp(48)))
+        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        mTitle = label("", 16f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
+        mArtist = label("", 13f, DIM).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        txt.addView(mTitle); txt.addView(mArtist)
+        head.addView(txt, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(10) })
+        mBox.addView(head)
+
+        mBox.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        progress = ProgressLine(this)
+        mBox.addView(progress, LinearLayout.LayoutParams(M, dp(6)))
+        mBox.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        ctl = listOf("⏮︎" to "previous", "▶︎" to "toggle", "⏭︎" to "next").map { (g, a) ->
+            glyph(g, 30f).apply { setOnClickListener { Media.act(this@MainActivity, a) } }
+                .also { row.addView(it, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)) }
+        }
+        mBox.addView(row, LinearLayout.LayoutParams(M, LinearLayout.LayoutParams.WRAP_CONTENT))
+        return mBox
     }
 
     private fun buildDock(): View {
-        val d = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            val p = dp(8); setPadding(p, p, p, p)
-        }
-        clock = label("--:--", 30f).apply { gravity = Gravity.CENTER }
-        speed = label("", 15f, DIM).apply { gravity = Gravity.CENTER }
-        d.addView(clock)
-        d.addView(speed)
-        d.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        fun dockBtn(s: String, onClick: () -> Unit) = button(s, 30f, onClick = onClick).also {
-            d.addView(it, LinearLayout.LayoutParams(M, dp(76)).apply { topMargin = dp(8) })
-        }
-        dockBtn("⌂") { showHome() }
-        dockBtn("➤") { showDrive(); launchWaze() }
-        dockPlay = dockBtn("▶") { Media.act(this, "toggle") }
-        dockBtn("◉") { startActivity(Intent(this, VoiceActivity::class.java)) }
-        return d
-    }
-
-    private fun buildHome(): View {
-        val tiles = listOf(
-            Triple("➤", "Waze") { showDrive(); launchWaze() },
-            Triple("♫", "Zene") { openMusic() },
-            Triple("✆", "Telefon") { start(Intent(Intent.ACTION_DIAL)) },
-            Triple("✉", "Üzenetek") { start(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)) },
-            Triple("✔", "Todoist") { openPkg("com.todoist") },
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val items = listOf<Triple<String, String, () -> Unit>>(
+            Triple("➤", "Waze") { openInFrame(packageManager.getLaunchIntentForPackage(WAZE)) },
+            Triple("↩︎", "Vissza") { thread { runCatching { WazeHost.svc?.key(KeyEvent.KEYCODE_BACK) } } },
+            Triple("♫", "Zene") { openInFrame(musicIntent()) },
+            Triple("✆", "Telefon") { openInFrame(Intent(Intent.ACTION_DIAL)) },
+            Triple("✉︎", "Üzenet") { openInFrame(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MESSAGING)) },
+            Triple("✔︎", "Todoist") { openInFrame(packageManager.getLaunchIntentForPackage("com.todoist")) },
             Triple("◉", "Haiku") { startActivity(Intent(this, VoiceActivity::class.java)) },
-            Triple("✎", "Gondolat") { startActivity(Intent(this, VoiceActivity::class.java).putExtra("mode", "note")) },
-            Triple("⚙︎", "Beállítás") { startActivity(Intent(this, SettingsActivity::class.java)) },
+            Triple("⚙︎", "Beáll.") { startActivity(Intent(this, SettingsActivity::class.java)) },
         )
-        val grid = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            val p = dp(16); setPadding(p, p, p, p)
-        }
-        tiles.chunked(4).forEach { rowTiles ->
-            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            rowTiles.forEach { (glyph, name, act) ->
-                val t = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    isClickable = true
-                    setOnClickListener { act() }
-                }
-                t.addView(label(glyph, 40f).apply {
-                    gravity = Gravity.CENTER
-                    background = neonBox(26, CARD, 3)
-                }, LinearLayout.LayoutParams(dp(96), dp(96)))
-                t.addView(label(name, 17f).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
-                r.addView(t, LinearLayout.LayoutParams(0, W, 1f))
+        for ((g, name, act) in items) {
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener { act() }
             }
-            grid.addView(r, LinearLayout.LayoutParams(M, W).apply { topMargin = dp(14) })
+            val ic = glyph(g, 26f)
+            val lb = label(name, 12f, DIM).apply { gravity = Gravity.CENTER; maxLines = 1 }
+            col.addView(ic); col.addView(lb)
+            row.addView(col, LinearLayout.LayoutParams(0, M, 1f))
+            dockItems.add(ic to lb)
         }
-        return grid
-    }
-
-    private fun buildDrive(): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            val p = dp(10); setPadding(p, p, p, p)
-        }
-        // A Waze ablak helye
-        wazeSlot = FrameLayout(this).apply { background = neonBox(18, 0x33000000, 1) }
-        wazeSlot.addView(button("Waze ide", 20f) { launchWaze() },
-            FrameLayout.LayoutParams(W, W, Gravity.CENTER))
-        row.addView(wazeSlot, LinearLayout.LayoutParams(0, M, 1.75f))
-
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        // Kanyar / érkezés kártya
-        val turn = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = neonBox()
-            val p = dp(12); setPadding(p, p, p, p)
-            setOnClickListener { launchWaze() }
-        }
-        turnIcon = ImageView(this).apply { setColorFilter(NEON, PorterDuff.Mode.SRC_IN) }
-        turn.addView(turnIcon, LinearLayout.LayoutParams(dp(52), dp(52)))
-        val tt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, 0, 0) }
-        turnTitle = label("", 26f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        turnText = label("", 15f, DIM).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        tt.addView(turnTitle); tt.addView(turnText)
-        turn.addView(tt, LinearLayout.LayoutParams(0, W, 1f))
-        col.addView(turn, LinearLayout.LayoutParams(M, 0, 1f))
-
-        // Zene kártya
-        val music = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = neonBox()
-            val p = dp(12); setPadding(p, p, p, p)
-        }
-        title = label("", 20f).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        artist = label("", 15f, DIM).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        music.addView(title); music.addView(artist)
-        music.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
-        val ctl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun ctlBtn(s: String, a: String) = button(s, 32f) { Media.act(this, a) }
-        playBtn = ctlBtn("▶", "toggle")
-        listOf(ctlBtn("⏮︎", "previous"), playBtn, ctlBtn("⏭︎", "next")).forEachIndexed { i, v ->
-            ctl.addView(v, LinearLayout.LayoutParams(0, dp(84), 1f).apply { if (i > 0) marginStart = dp(8) })
-        }
-        music.addView(ctl, LinearLayout.LayoutParams(M, W))
-        col.addView(music, LinearLayout.LayoutParams(M, 0, 1.4f).apply { topMargin = dp(10) })
-
-        row.addView(col, LinearLayout.LayoutParams(0, M, 1f).apply { marginStart = dp(10) })
         return row
     }
 
-    // ---------------- nézetek ----------------
-
-    private fun showHome() { home.visibility = View.VISIBLE; drive.visibility = View.GONE }
-    private fun showDrive() { home.visibility = View.GONE; drive.visibility = View.VISIBLE; layoutForWindowMode() }
-
-    /** Osztott képernyőn a Waze helye nem kell, csak a kártyák. */
-    private fun layoutForWindowMode() {
-        wazeSlot.visibility = if (isInMultiWindowMode) View.GONE else View.VISIBLE
-    }
-
-    override fun onMultiWindowModeChanged(m: Boolean, c: Configuration) {
-        super.onMultiWindowModeChanged(m, c); layoutForWindowMode()
-    }
-
-    // ---------------- Waze ----------------
-
-    /** Waze a kijelölt helyre: root → lebegő ablak pontos méretre; enélkül lebegő kísérlet; tartalék: osztott képernyő. */
-    fun launchWaze() {
-        val i = packageManager.getLaunchIntentForPackage(WAZE)
-            ?: return Toast.makeText(this, "A Waze nincs telepítve", Toast.LENGTH_LONG).show()
-        if (App.I.pref("waze_mode", "float") == "split" || isInMultiWindowMode) { split(i); return }
-        val r = slotRect()
-        val cmp = i.component
-        if (App.I.pref("use_root", "1") == "1" && cmp != null) {
-            thread {
-                val ok = Root.placeWaze(cmp, r)
-                if (!ok) App.I.ui.post { floatNoRoot(i, r) }
+    /** Fogantyú: húzással állítja a zenepanel szélességét / az alsó sáv magasságát. */
+    private fun handle(vertical: Boolean): View {
+        val h = object : View(this) {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt() }
+            private val r = RectF()
+            override fun onDraw(c: Canvas) {
+                val cx = width / 2f; val cy = height / 2f
+                val l = dp(36) / 2f; val t = dp(4) / 2f
+                if (vertical) r.set(cx - t, cy - l, cx + t, cy + l) else r.set(cx - l, cy - t, cx + l, cy + t)
+                c.drawRoundRect(r, t, t, p)
             }
-        } else floatNoRoot(i, r)
-    }
-
-    private fun slotRect(): Rect {
-        val loc = IntArray(2)
-        wazeSlot.getLocationOnScreen(loc)
-        return Rect(loc[0], loc[1], loc[0] + max(wazeSlot.width, dp(300)), loc[1] + max(wazeSlot.height, dp(200)))
-    }
-
-    private fun floatNoRoot(i: Intent, r: Rect) {
-        val opts = ActivityOptions.makeBasic().setLaunchBounds(r)
-        runCatching {
-            ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType).invoke(opts, 5)
         }
-        try {
-            startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts.toBundle())
-        } catch (e: Exception) { split(i) }
+        h.setOnTouchListener { _, e ->
+            val loc = IntArray(2); root.getLocationOnScreen(loc)
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    if (vertical) musicFrac = ((loc[0] + root.width - e.rawX) / root.width).coerceIn(0.14f, 0.45f)
+                    else dockFrac = ((loc[1] + root.height - e.rawY) / root.height).coerceIn(0.10f, 0.32f)
+                    applySizes()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    App.I.setPref("music_frac", musicFrac.toString())
+                    App.I.setPref("dock_frac", dockFrac.toString())
+                }
+            }
+            true
+        }
+        return h
     }
 
-    private fun split(i: Intent) {
-        startActivity(Intent(i).addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK))
+    /** Panelméretek + arányos ikon/szöveg méretek. */
+    private fun applySizes() {
+        val w = root.width; val h = root.height
+        if (w == 0 || h == 0) return
+        val mw = (w * musicFrac).toInt()
+        val dh = (h * dockFrac).toInt()
+        (music.layoutParams as LinearLayout.LayoutParams).let { if (it.width != mw) { it.width = mw; music.layoutParams = it } }
+        (dock.layoutParams as LinearLayout.LayoutParams).let { if (it.height != dh) { it.height = dh; dock.layoutParams = it } }
+
+        // zenepanel: a szélességhez igazítva
+        val inner = (mw - 2 * music.glowPad).coerceAtLeast(1)
+        val base = inner * 0.085f
+        mTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, base)
+        mArtist.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * 0.8f)
+        ctl.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * 2.0f) }
+        val a = (base * 2.8f).toInt()
+        art.layoutParams = art.layoutParams.apply { width = a; height = a }
+        val pad = (base * 0.6f).toInt()
+        mBox.setPadding(pad, pad, pad, pad)
+
+        // ikonsáv: a magassághoz igazítva
+        val innerH = (dh - 2 * dock.glowPad).coerceAtLeast(1)
+        dockItems.forEach { (ic, lb) ->
+            ic.setTextSize(TypedValue.COMPLEX_UNIT_PX, innerH * 0.42f)
+            lb.setTextSize(TypedValue.COMPLEX_UNIT_PX, innerH * 0.17f)
+        }
     }
 
-    // ---------------- appok ----------------
+    // ================= virtuális kijelző (Waze a keretben) =================
 
-    private fun start(i: Intent) {
-        try { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-        catch (e: Exception) { Toast.makeText(this, "Nem található app", Toast.LENGTH_SHORT).show() }
+    private val texListener = object : TextureView.SurfaceTextureListener {
+        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+            st.setDefaultBufferSize(w, h)
+            surface = Surface(st)
+            tryStart()
+        }
+        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {
+            st.setDefaultBufferSize(w, h)
+            val s = WazeHost.svc ?: return
+            thread { runCatching { s.resize(w, h, dpi) } }
+        }
+        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+            val s = WazeHost.svc
+            val old = surface
+            surface = null
+            thread { runCatching { s?.setSurface(null) }; old?.release() }
+            return true
+        }
+        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
     }
 
-    private fun openPkg(pkg: String) {
-        val i = packageManager.getLaunchIntentForPackage(pkg)
-            ?: return Toast.makeText(this, "Nincs telepítve: $pkg", Toast.LENGTH_SHORT).show()
-        start(i)
+    private fun tryStart() {
+        val s = WazeHost.svc ?: return refreshOverlay()
+        val sf = surface ?: return
+        val w = tex.width; val h = tex.height
+        if (w <= 0 || h <= 0) return
+        thread {
+            val id = runCatching { s.start(sf, w, h, dpi) }.getOrDefault(-1)
+            var err = if (id < 0) runCatching { s.status() }.getOrDefault("ismeretlen hiba") else ""
+            if (id >= 0 && !started) {
+                val cmp = packageManager.getLaunchIntentForPackage(WAZE)?.component?.flattenToShortString()
+                if (cmp == null) err = "A Waze nincs telepítve"
+                else {
+                    val r = runCatching { s.launch(cmp) }.getOrDefault("hiba")
+                    if (r == "ok") started = true else err = r
+                }
+            }
+            runOnUiThread { displayId = id; refreshOverlay(err) }
+        }
     }
 
-    private fun openMusic() {
-        val pkg = listOf("com.tpj.millmusic", Media.ctrl?.packageName)
-            .firstOrNull { it != null && packageManager.getLaunchIntentForPackage(it) != null }
-        if (pkg != null) openPkg(pkg) else Media.act(this, "toggle")
+    private fun refreshOverlay(err: String = "") {
+        val st = WazeHost.state()
+        when {
+            st == "ok" && err.isEmpty() && displayId >= 0 -> overlay.visibility = View.GONE
+            st == "ok" && err.isEmpty() -> { overlay.visibility = View.VISIBLE; overlayText.text = "Waze indítása…"; overlayBtn.visibility = View.GONE }
+            else -> {
+                overlay.visibility = View.VISIBLE
+                overlayText.text = if (err.isNotEmpty()) "Nem sikerült a keretben indítani:\n$err" else st
+                overlayBtn.visibility = View.VISIBLE
+                overlayBtn.text = when (st) {
+                    "Nincs Shizuku-engedély" -> "Shizuku engedély"
+                    "ok", "Kapcsolódás…" -> "Waze külön megnyitása"
+                    else -> "Shizuku megnyitása"
+                }
+            }
+        }
     }
 
-    // ---------------- életciklus ----------------
+    private fun overlayAction() {
+        when (WazeHost.state()) {
+            "Nincs Shizuku-engedély" -> WazeHost.requestPermission()
+            "A Shizuku nem fut" -> packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { startActivity(it) }
+                ?: Toast.makeText(this, "Telepítsd a Shizukut", Toast.LENGTH_LONG).show()
+            else -> packageManager.getLaunchIntentForPackage(WAZE)?.let { startActivity(it) }
+        }
+    }
+
+    /** Érintés továbbítása a virtuális kijelzőre (a keret és a kijelző mérete azonos). */
+    private fun sendTouch(e: MotionEvent) {
+        val s = WazeHost.svc ?: return
+        if (displayId < 0) return
+        val n = e.pointerCount
+        val props = Array(n) { i -> MotionEvent.PointerProperties().also { e.getPointerProperties(i, it); it.toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val coords = Array(n) { i -> MotionEvent.PointerCoords().also { e.getPointerCoords(i, it) } }
+        val ev = MotionEvent.obtain(e.downTime, e.eventTime, e.action, n, props, coords, 0, 0, 1f, 1f, 0, 0,
+            InputDevice.SOURCE_TOUCHSCREEN, 0)
+        runCatching { s.touch(ev) }
+        ev.recycle()
+    }
+
+    /** App megnyitása a keretben; ha nincs virtuális kijelző, a szokásos módon. */
+    private fun openInFrame(i: Intent?) {
+        if (i == null) { Toast.makeText(this, "Az app nincs telepítve", Toast.LENGTH_SHORT).show(); return }
+        val ri = packageManager.resolveActivity(i, 0)
+        val s = WazeHost.svc
+        if (ri == null || s == null || displayId < 0) {
+            runCatching { startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            return
+        }
+        val cmp = ComponentName(ri.activityInfo.packageName, ri.activityInfo.name).flattenToShortString()
+        thread {
+            val r = runCatching { s.launch(cmp) }.getOrDefault("hiba")
+            if (r != "ok") runOnUiThread { Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun musicIntent(): Intent? =
+        listOf("com.tpj.millmusic", Media.ctrl?.packageName).firstNotNullOfOrNull { p ->
+            p?.let { packageManager.getLaunchIntentForPackage(it) }
+        }
+
+    // ================= zene =================
+
+    private fun refreshMusic() {
+        mTitle.text = Media.title().ifEmpty { "Nincs zene" }
+        mArtist.text = Media.artist().ifEmpty { Media.ctrl?.packageName ?: "" }
+        ctl[1].text = if (Media.playing) "⏸︎" else "▶︎"
+        art.setImageBitmap(Media.art())
+        refreshProgress()
+    }
+
+    private fun refreshProgress() {
+        val c = Media.ctrl
+        val dur = c?.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+        val st = c?.playbackState
+        if (dur <= 0 || st == null) { progress.frac = 0f; return }
+        var pos = st.position
+        if (st.state == PlaybackState.STATE_PLAYING) pos += ((SystemClock.elapsedRealtime() - st.lastPositionUpdateTime) * st.playbackSpeed).toLong()
+        progress.frac = (pos.toFloat() / dur).coerceIn(0f, 1f)
+    }
+
+    // ================= életciklus =================
 
     override fun onResume() {
         super.onResume()
         Media.onChange = { refreshMusic() }
-        WazeInfo.onChange = { refreshTurn() }
-        if (!Media.init(this)) { title.text = "Zenéhez: ⚙ → Értesítés-hozzáférés"; artist.text = "" } else refreshMusic()
-        refreshTurn()
-        layoutForWindowMode()
+        if (!Media.init(this)) { mTitle.text = "Zenéhez: ⚙ → Értesítés-hozzáférés"; mArtist.text = "" } else refreshMusic()
         App.I.ui.removeCallbacks(tick); App.I.ui.post(tick)
-        startLoc()
+        WazeHost.bind()
+        refreshOverlay()
     }
 
     override fun onPause() {
         super.onPause()
         App.I.ui.removeCallbacks(tick)
-        lm?.removeUpdates(locL)
     }
 
     override fun onDestroy() {
         if (App.main === this) App.main = null
         Media.onChange = null
-        WazeInfo.onChange = null
+        WazeHost.onReady = null
+        WazeHost.onStateChange = null
+        WazeHost.unbind()
         super.onDestroy()
     }
+}
 
-    private fun refreshMusic() {
-        title.text = Media.title().ifEmpty { "Nincs zene" }
-        artist.text = Media.artist().ifEmpty { Media.ctrl?.packageName ?: "" }
-        val p = if (Media.playing) "⏸︎" else "▶"
-        playBtn.text = p; dockPlay.text = p
-    }
-
-    private fun refreshTurn() {
-        if (WazeInfo.title.isBlank() && WazeInfo.text.isBlank()) {
-            turnTitle.text = "Waze"; turnText.text = "Nincs aktív útvonal"; turnIcon.setImageDrawable(null)
-        } else {
-            turnTitle.text = WazeInfo.title; turnText.text = WazeInfo.text; turnIcon.setImageDrawable(WazeInfo.icon)
-        }
-    }
-
-    private fun startLoc() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return
-        try {
-            lm = getSystemService(LocationManager::class.java)
-            lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locL)
-        } catch (_: Exception) { }
-    }
-
-    /** Háttérkép a galériából, narancsra színezve és sötétítve. */
-    fun loadBackground() {
-        val s = App.I.pref("bg_uri")
-        if (s.isEmpty()) { bg.setImageDrawable(null); return }
-        thread {
-            val bmp = runCatching {
-                ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, Uri.parse(s))) { d, info, _ ->
-                    d.setTargetSampleSize(max(1, info.size.width / 1600))
-                }
-            }.getOrNull()
-            runOnUiThread { bg.setImageBitmap(bmp) }
-        }
+/** Vékony, narancs izzású haladásjelző. */
+class ProgressLine(c: android.content.Context) : View(c) {
+    var frac = 0f
+        set(v) { field = v; invalidate() }
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = NEON; setShadowLayer(8f, 0f, 0f, NEON) }
+    private val r = RectF()
+    init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+    override fun onDraw(cv: Canvas) {
+        val h = height * 0.5f; val y = height / 2f; val rad = h / 2
+        r.set(0f, y - h / 2, width.toFloat(), y + h / 2); cv.drawRoundRect(r, rad, rad, track)
+        r.set(0f, y - h / 2, width * frac, y + h / 2); cv.drawRoundRect(r, rad, rad, fill)
     }
 }

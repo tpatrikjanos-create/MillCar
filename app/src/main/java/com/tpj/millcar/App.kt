@@ -38,6 +38,7 @@ class App : Application() {
         super.onCreate()
         I = this
         prefs = getSharedPreferences("millcar", MODE_PRIVATE)
+        runCatching { WazeHost.init() }
         tts = TextToSpeech(this) { st ->
             if (st == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("hu", "HU")
