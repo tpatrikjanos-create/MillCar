@@ -112,6 +112,7 @@ class MainActivity : Activity() {
         App.main = this
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(build())
+        hideStatusBar()
         setMode(if (intent?.getStringExtra("mode") == "phone") Mode.PHONE else Mode.DRIVE)
         WazeHost.onReady = { tryStart() }
         WazeHost.onStateChange = { refreshOverlay() }
@@ -548,6 +549,19 @@ class MainActivity : Activity() {
         listOf(phonePanel, appPanel, music, homePanel, listPanel, dock).forEach { it.restartGlow() }
         root.post { applySizes(); applyDpi() }
         if (mode == Mode.PHONE) phoneView.refresh()
+    }
+
+    /** Felső értesítési sáv elrejtése (lehúzással átmenetileg előjön); az alsó navigáció marad. */
+    private fun hideStatusBar() {
+        window.insetsController?.let {
+            it.hide(android.view.WindowInsets.Type.statusBars())
+            it.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideStatusBar()
     }
 
     override fun onPause() {
