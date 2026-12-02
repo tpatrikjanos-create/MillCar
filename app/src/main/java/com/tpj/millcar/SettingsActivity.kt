@@ -47,6 +47,9 @@ class SettingsActivity : Activity() {
             preview.scale = v / 100f; preview.invalidate(); App.I.setPref("app_scale", (v / 100f).toString())
         }
 
+        slider("Hézag a blokkok között", 0, 24, Layout.gapDp, "") { v ->
+            preview.gap = v; preview.invalidate(); App.I.setPref("gap_dp", v.toString())
+        }
         add(button(animText()) {}.also { b -> b.setOnClickListener {
             val p = App.I.pref("anim_pulse", "1") == "1"; val r = App.I.pref("anim_run", "1") == "1"
             // sorrend: mindkettő → csak lüktetés → csak körbefutó → nincs

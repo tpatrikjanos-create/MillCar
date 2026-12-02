@@ -74,7 +74,7 @@ fun Context.button(s: String, sp: Float = 17f, bg: Int = CARD, fg: Int = FG, onC
  * fölött fut (GlowFrame), így a panelek szinte összeérhetnek.
  */
 class GlassPanel(c: Context) : FrameLayout(c) {
-    val glowPad = c.dp(2)
+    val glowPad = c.dp(1)
     val radius = c.dp(18).toFloat()
 
     private val bg = object : View(c) {

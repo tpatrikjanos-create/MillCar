@@ -15,6 +15,8 @@ object Layout {
     val musicFrac get() = App.I.pref("music_frac", "0.28").toFloatOrNull()?.coerceIn(0.14f, 0.45f) ?: 0.28f
     val dockFrac get() = App.I.pref("dock_frac", "0.19").toFloatOrNull()?.coerceIn(0.10f, 0.32f) ?: 0.19f
     /** A keretben futó appok (Waze) mérete a telefon saját sűrűségéhez képest. */
+    /** Hézag a blokkok között (dp), a perem 1-1 dp-je nélkül. */
+    val gapDp get() = App.I.pref("gap_dp", "2").toIntOrNull()?.coerceIn(0, 24) ?: 2
     val appScale get() = App.I.pref("app_scale", "0.70").toFloatOrNull()?.coerceIn(0.45f, 1.0f) ?: 0.70f
 }
 
@@ -23,6 +25,7 @@ class LayoutPreview(c: Context) : View(c) {
     var music = Layout.musicFrac
     var dock = Layout.dockFrac
     var scale = Layout.appScale
+    var gap = Layout.gapDp
 
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BG }
     private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xC8FF7A00.toInt(); maskFilter = BlurMaskFilter(c.dp(5).toFloat(), BlurMaskFilter.Blur.NORMAL) }
@@ -55,7 +58,10 @@ class LayoutPreview(c: Context) : View(c) {
     override fun onDraw(cv: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         r.set(0f, 0f, w, h); cv.drawRoundRect(r, h * 0.05f, h * 0.05f, bg)
-        val pad = h * 0.012f
+        // a valódi képernyőhöz arányosított hézag
+        val dm = resources.displayMetrics
+        val k = h / min(dm.widthPixels, dm.heightPixels)
+        val pad = ((gap + 2) * dm.density * k).coerceAtLeast(1f)
         val rad = h * 0.05f
         val dockH = h * dock
         val musicW = w * music

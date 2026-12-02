@@ -360,6 +360,7 @@ class MainActivity : Activity() {
     private fun applySizes() {
         val w = root.width; val h = root.height
         if (w == 0 || h == 0) return
+        applyGap()
         val mw = (w * Layout.musicFrac).toInt()
         val dh = (h * Layout.dockFrac).toInt()
         (music.layoutParams as LinearLayout.LayoutParams).let { if (it.width != mw) { it.width = mw; music.layoutParams = it } }
@@ -380,6 +381,20 @@ class MainActivity : Activity() {
             d.lb.setTextSize(TypedValue.COMPLEX_UNIT_PX, innerH * 0.17f)
         }
         if (mode == Mode.HOME) root.post { buildHome() }
+    }
+
+    /** A beállított hézag: fél-fél hézag minden panel körül + a képernyő szélén. */
+    private fun applyGap() {
+        val half = dp(Layout.gapDp) / 2
+        val rest = dp(Layout.gapDp) - half
+        if (root.paddingLeft != half) root.setPadding(half, half, half, half)
+        fun set(v: View) {
+            val lp = v.layoutParams as? android.view.ViewGroup.MarginLayoutParams ?: return
+            if (lp.leftMargin != rest || lp.topMargin != rest) {
+                lp.setMargins(rest, rest, rest, rest); v.layoutParams = lp
+            }
+        }
+        listOf(phonePanel, appPanel, music, homePanel, listPanel, dock).forEach { set(it) }
     }
 
     // ================= virtuális kijelző (appok a keretben) =================
