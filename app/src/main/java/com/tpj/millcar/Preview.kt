@@ -55,7 +55,7 @@ class LayoutPreview(c: Context) : View(c) {
     override fun onDraw(cv: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
         r.set(0f, 0f, w, h); cv.drawRoundRect(r, h * 0.05f, h * 0.05f, bg)
-        val pad = h * 0.035f
+        val pad = h * 0.012f
         val rad = h * 0.05f
         val dockH = h * dock
         val musicW = w * music
@@ -85,19 +85,20 @@ class LayoutPreview(c: Context) : View(c) {
         cv.drawCircle(r.left + u * 1.1f, r.bottom - u * 1.1f, u * 0.75f, wazeUi)
         cv.restore()
 
-        // zenepanel
+        // zenepanel: nagy cím, két gomb, kicsi vezérlők
         val mx0 = w - musicW - pad
         panel(cv, mx0, pad, w - pad, topB, rad)
         val mp = musicW * 0.08f
-        val art = musicW * 0.24f
-        r.set(mx0 + mp, pad + mp, mx0 + mp + art, pad + mp + art); cv.drawRoundRect(r, art * 0.15f, art * 0.15f, icon)
-        val lh = musicW * 0.05f
-        r.set(mx0 + mp * 2 + art, pad + mp + art * 0.15f, w - pad - mp, pad + mp + art * 0.15f + lh); cv.drawRoundRect(r, lh / 2, lh / 2, text)
-        r.set(mx0 + mp * 2 + art, pad + mp + art * 0.55f, mx0 + mp * 2 + art + (w - pad - mp - (mx0 + mp * 2 + art)) * 0.6f, pad + mp + art * 0.55f + lh * 0.8f)
-        cv.drawRoundRect(r, lh / 2, lh / 2, text)
-        val cy = topB - mp - musicW * 0.08f
-        val cr = musicW * 0.07f
-        for (i in 0..2) cv.drawCircle(mx0 + musicW * (0.22f + i * 0.28f), cy, cr, icon)
+        val lh = musicW * 0.075f
+        r.set(mx0 + mp, pad + mp, w - pad - mp, pad + mp + lh); cv.drawRoundRect(r, lh / 2, lh / 2, text)
+        r.set(mx0 + mp, pad + mp + lh * 1.4f, mx0 + mp + (musicW - 2 * mp) * 0.6f, pad + mp + lh * 2.4f); cv.drawRoundRect(r, lh / 2, lh / 2, text)
+        val py = pad + mp + lh * 3.4f
+        val pw = (musicW - 3 * mp) / 2
+        r.set(mx0 + mp, py, mx0 + mp + pw, py + lh * 1.6f); cv.drawRoundRect(r, lh * 0.4f, lh * 0.4f, rim)
+        r.set(mx0 + mp * 2 + pw, py, mx0 + mp * 2 + pw * 2, py + lh * 1.6f); cv.drawRoundRect(r, lh * 0.4f, lh * 0.4f, rim)
+        val cy = topB - mp - musicW * 0.04f
+        val cr = musicW * 0.035f
+        for (i in 0..2) cv.drawCircle(mx0 + musicW * (0.3f + i * 0.2f), cy, cr, icon)
 
         // alsó sáv
         val dy0 = h - pad - dockH

@@ -65,7 +65,7 @@ class VoiceActivity : Activity() {
     private fun listen() {
         if (finished) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { status.text = "Nincs beszédfelismerő"; done(null); return }
-        if (mode == "note") status.text = "Mondd a gondolatot…" else if (mode == "command") status.text = "Figyelek…"
+        status.text = when (mode) { "note" -> "Mondd a gondolatot…"; "music" -> "Milyen zenét szeretnél?"; "command" -> "Figyelek…"; else -> status.text }
         sr = SpeechRecognizer.createSpeechRecognizer(this).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(p: Bundle?) {}
@@ -105,6 +105,12 @@ class VoiceActivity : Activity() {
                 status.text = t
                 thread { val r = Todoist.add(t, null); App.I.say(if (r == "ok") "Felírtam" else r) }
                 App.I.ui.postDelayed({ finish() }, 700)
+            }
+            "music" -> {
+                if (t.isNullOrBlank()) { App.I.say("Nem értettem"); finish(); return }
+                status.text = t
+                finish()
+                Agent.run("Zenekérés (a play_music eszközzel indítsd el): $t")
             }
             else -> {
                 if (t.isNullOrBlank()) { status.text = "Nem értettem"; App.I.say("Nem értettem"); App.I.ui.postDelayed({ finish() }, 900); return }

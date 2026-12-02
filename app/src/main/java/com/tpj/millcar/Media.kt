@@ -1,6 +1,10 @@
 package com.tpj.millcar
 
+import android.app.SearchManager
 import android.content.ComponentName
+import android.content.Intent
+import android.os.Bundle
+import android.provider.MediaStore
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.AudioManager
@@ -53,6 +57,26 @@ object Media {
     fun artist(): String = ctrl?.metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST) ?: ""
     fun art(): Bitmap? = ctrl?.metadata?.let {
         it.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: it.getBitmap(MediaMetadata.METADATA_KEY_ART)
+    }
+
+    /**
+     * Lejátszás keresésből a lejátszóban (Spotify, YouTube Music, MillMusic…).
+     * kind: any | artist | album | song | playlist
+     */
+    fun playFromSearch(c: Context, q: String, kind: String = "any"): String {
+        val ex = Bundle()
+        when (kind) {
+            "artist" -> { ex.putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE); ex.putString(MediaStore.EXTRA_MEDIA_ARTIST, q) }
+            "album" -> { ex.putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE); ex.putString(MediaStore.EXTRA_MEDIA_ALBUM, q) }
+            "song" -> { ex.putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Media.ENTRY_CONTENT_TYPE); ex.putString(MediaStore.EXTRA_MEDIA_TITLE, q) }
+            "playlist" -> { ex.putString(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Playlists.ENTRY_CONTENT_TYPE); ex.putString(MediaStore.EXTRA_MEDIA_PLAYLIST, q) }
+        }
+        val t = ctrl?.transportControls
+        if (t != null) { t.playFromSearch(q, ex); return "Lejátszás: $q" }
+        // nincs aktív lejátszó: a rendszer zenekereső szándéka (megnyitja a zeneappot)
+        val i = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH)
+            .putExtra(SearchManager.QUERY, q).putExtras(ex).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { c.startActivity(i); "Lejátszás: $q" }.getOrDefault("Nincs zenelejátszó")
     }
 
     fun act(c: Context, a: String): String {

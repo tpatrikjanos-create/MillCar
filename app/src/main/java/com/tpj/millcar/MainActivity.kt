@@ -56,7 +56,7 @@ object Home {
  * A méretek a beállításokban állíthatók (élő előnézettel), a fő képernyőn nincs húzható elem.
  */
 class MainActivity : Activity() {
-    enum class Mode { DRIVE, HOME, PHONE }
+    enum class Mode { DRIVE, HOME, PHONE, LISTS }
 
     private val M = LinearLayout.LayoutParams.MATCH_PARENT
     private val WC = LinearLayout.LayoutParams.WRAP_CONTENT
@@ -70,6 +70,8 @@ class MainActivity : Activity() {
     private lateinit var dock: GlassPanel
     private lateinit var phoneView: PhoneView
     private lateinit var homeGrid: LinearLayout
+    private lateinit var listPanel: GlassPanel
+    private lateinit var listGrid: LinearLayout
     private lateinit var tex: TextureView
     private lateinit var overlay: LinearLayout
     private lateinit var overlayText: TextView
@@ -77,11 +79,11 @@ class MainActivity : Activity() {
 
     // zenepanel
     private lateinit var mBox: LinearLayout
-    private lateinit var art: ImageView
     private lateinit var mTitle: TextView
     private lateinit var mArtist: TextView
     private lateinit var progress: ProgressLine
     private lateinit var ctl: List<TextView>
+    private lateinit var pills: List<TextView>
 
     private data class DockItem(val key: String, val ic: TextView, val lb: TextView)
     private val dockItems = mutableListOf<DockItem>()
@@ -134,7 +136,7 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this).apply { setBackgroundColor(BG) }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val p = dp(4); setPadding(p, p, p, p)
+            val p = dp(2); setPadding(p, p, p, p)
         }
         frame.addView(root, FrameLayout.LayoutParams(M, M))
 
@@ -155,10 +157,17 @@ class MainActivity : Activity() {
             it.visibility = View.GONE
         }
         topArea.addView(homePanel, FrameLayout.LayoutParams(M, M))
+
+        listGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listPanel = GlassPanel(this).also {
+            it.setContent(ScrollView(this).apply { isFillViewport = true; addView(listGrid) }, 10)
+            it.visibility = View.GONE
+        }
+        topArea.addView(listPanel, FrameLayout.LayoutParams(M, M))
         root.addView(topArea, LinearLayout.LayoutParams(M, 0, 1f))
 
         dock = GlassPanel(this).also { it.setContent(buildDock(), 2) }
-        root.addView(dock, LinearLayout.LayoutParams(M, 0).apply { topMargin = dp(2) })
+        root.addView(dock, LinearLayout.LayoutParams(M, 0))
 
         root.addOnLayoutChangeListener { _, l, t, r, bt, ol, ot, or_, ob ->
             if (r - l != or_ - ol || bt - t != ob - ot) root.post { applySizes() }
@@ -192,37 +201,61 @@ class MainActivity : Activity() {
     }
 
     private fun buildMusic(): View {
-        mBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        mBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        mTitle = label("", 22f).apply {
+            maxLines = 3; ellipsize = TextUtils.TruncateAt.END
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             setOnClickListener { openInFrame(musicIntent()) }
         }
-        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        art = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            background = neonBox(12, 0x30FF8A1E)
-            outlineProvider = ViewOutlineProvider.BACKGROUND
-            clipToOutline = true
-        }
-        head.addView(art, LinearLayout.LayoutParams(dp(48), dp(48)))
-        val txt = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        mTitle = label("", 16f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }
-        mArtist = label("", 13f, DIM).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        txt.addView(mTitle); txt.addView(mArtist)
-        head.addView(txt, LinearLayout.LayoutParams(0, WC, 1f).apply { marginStart = dp(10) })
-        mBox.addView(head)
-
-        mBox.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        mArtist = label("", 14f, DIM).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        mBox.addView(mTitle); mBox.addView(mArtist)
         progress = ProgressLine(this)
-        mBox.addView(progress, LinearLayout.LayoutParams(M, dp(6)))
+        mBox.addView(progress, LinearLayout.LayoutParams(M, dp(6)).apply { topMargin = dp(8) })
+
+        val pr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pills = listOf("☰  Listák" to { setMode(Mode.LISTS) },
+            "◉  Keresés" to { startActivity(Intent(this, VoiceActivity::class.java).putExtra("mode", "music")) }).mapIndexed { i, (t, f) ->
+            button(t, 15f, ACC) { f() }.also {
+                pr.addView(it, LinearLayout.LayoutParams(0, WC, 1f).apply { if (i > 0) marginStart = dp(6) })
+            }
+        }
+        mBox.addView(pr, LinearLayout.LayoutParams(M, WC).apply { topMargin = dp(10) })
         mBox.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
 
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        ctl = listOf("⏮︎" to "previous", "▶︎" to "toggle", "⏭︎" to "next").map { (g, a) ->
-            glyph(g, 30f).apply { setOnClickListener { Media.act(this@MainActivity, a) } }
+        ctl = listOf("⏮\uFE0E" to "previous", "▶\uFE0E" to "toggle", "⏭\uFE0E" to "next").map { (g, a) ->
+            glyph(g, 18f).apply { setOnClickListener { Media.act(this@MainActivity, a) } }
                 .also { row.addView(it, LinearLayout.LayoutParams(0, WC, 1f)) }
         }
         mBox.addView(row, LinearLayout.LayoutParams(M, WC))
         return mBox
+    }
+
+    /** Lejátszási listák: a beállításokban felírt nevek nagy gombokként + a zeneapp megnyitása. */
+    private fun buildLists() {
+        listGrid.removeAllViews()
+        val names = App.I.pref("playlists").lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(label("Lejátszási listák", 24f), LinearLayout.LayoutParams(0, WC, 1f))
+        head.addView(button("Zeneapp megnyitása", 16f) { openInFrame(musicIntent()); setMode(Mode.DRIVE) })
+        head.addView(button("✕", 18f) { setMode(Mode.DRIVE) }, LinearLayout.LayoutParams(WC, WC).apply { marginStart = dp(8) })
+        listGrid.addView(head)
+        if (names.isEmpty()) {
+            listGrid.addView(label("Írd be a listáid nevét: ⚙ → Lejátszási listák", 17f, DIM).apply { setPadding(0, dp(24), 0, 0) })
+            return
+        }
+        names.chunked(3).forEach { chunk ->
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            chunk.forEach { n ->
+                r.addView(button(n, 20f) {
+                    thread { val res = Media.playFromSearch(this, n, "playlist"); runOnUiThread { Toast.makeText(this, res, Toast.LENGTH_SHORT).show() } }
+                    setMode(Mode.DRIVE)
+                }.apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END },
+                    LinearLayout.LayoutParams(0, dp(92), 1f).apply { marginEnd = dp(8) })
+            }
+            repeat(3 - chunk.size) { r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            listGrid.addView(r, LinearLayout.LayoutParams(M, WC).apply { topMargin = dp(12) })
+        }
     }
 
     private fun buildDock(): View {
@@ -300,6 +333,8 @@ class MainActivity : Activity() {
     private fun setMode(m: Mode) {
         mode = m
         homePanel.visibility = if (m == Mode.HOME) View.VISIBLE else View.GONE
+        listPanel.visibility = if (m == Mode.LISTS) View.VISIBLE else View.GONE
+        if (m == Mode.LISTS) buildLists()
         phonePanel.visibility = if (m == Mode.PHONE) View.VISIBLE else View.GONE
         music.visibility = if (m == Mode.DRIVE) View.VISIBLE else View.GONE
         if (m == Mode.HOME) root.post { buildHome() }
@@ -307,7 +342,7 @@ class MainActivity : Activity() {
             phoneView.refresh()
             if (frameApp != null && frameApp != WAZE) openInFrame(packageManager.getLaunchIntentForPackage(WAZE))
         }
-        val active = when (m) { Mode.HOME -> "home"; Mode.PHONE -> "phone"; Mode.DRIVE -> if (frameApp == WAZE || frameApp == null) "waze" else "" }
+        val active = when (m) { Mode.HOME -> "home"; Mode.PHONE -> "phone"; Mode.LISTS -> "music"; Mode.DRIVE -> if (frameApp == WAZE || frameApp == null) "waze" else "" }
         dockItems.forEach { d ->
             val on = d.key == active
             d.lb.setTextColor(if (on) ORANGE else DIM)
@@ -332,11 +367,10 @@ class MainActivity : Activity() {
 
         val inner = (mw - 2 * music.glowPad).coerceAtLeast(1)
         val base = inner * 0.085f
-        mTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, base)
-        mArtist.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * 0.8f)
-        ctl.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * 2.0f) }
-        val a = (base * 2.8f).toInt()
-        art.layoutParams = art.layoutParams.apply { width = a; height = a }
+        mTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * 1.55f)
+        mArtist.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * 0.85f)
+        pills.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * 0.95f) }
+        ctl.forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * 1.15f) }
         val pad = (base * 0.6f).toInt()
         mBox.setPadding(pad, pad, pad, pad)
 
@@ -472,7 +506,6 @@ class MainActivity : Activity() {
         mTitle.text = Media.title().ifEmpty { "Nincs zene" }
         mArtist.text = Media.artist().ifEmpty { Media.ctrl?.packageName ?: "" }
         ctl[1].text = if (Media.playing) "⏸︎" else "▶︎"
-        art.setImageBitmap(Media.art())
         refreshProgress()
     }
 
@@ -497,6 +530,7 @@ class MainActivity : Activity() {
         CallMonitor.start(this)
         refreshOverlay()
         homeKey = ""
+        listOf(phonePanel, appPanel, music, homePanel, listPanel, dock).forEach { it.restartGlow() }
         root.post { applySizes(); applyDpi() }
         if (mode == Mode.PHONE) phoneView.refresh()
     }

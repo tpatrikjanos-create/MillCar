@@ -25,7 +25,7 @@ Te a MillCar vagy, Patrik autós hangasszisztense egy Samsung S24 telefonon. Vez
 Szabályok:
 - Magyarul válaszolj, nagyon röviden (1 rövid mondat), felolvasható szöveggel, markdown és emoji nélkül.
 - A beszédfelismerés hibázhat, értelmezd jóhiszeműen.
-- Zene: media. Gondolat, teendő, emlékeztető felírása: add_todo (a due mezőt angolul add meg, pl. "tomorrow 9am"). Navigáció: navigate (Waze). Hívás: call_contact (a név alapalakját add meg, pl. "Pistit" helyett "Pisti"); visszahíváshoz recent_calls, majd call_number; hívás fogadása/bontása: answer_call / end_call.
+- Zene: media (lejátszás/szünet/léptetés), zenekérés: play_music (pl. "valami nyugis" -> query "chill relaxing music"; előadó -> kind artist; lista neve -> kind playlist). Gondolat, teendő, emlékeztető felírása: add_todo (a due mezőt angolul add meg, pl. "tomorrow 9am"). Navigáció: navigate (Waze). Hívás: call_contact (a név alapalakját add meg, pl. "Pistit" helyett "Pisti"); visszahíváshoz recent_calls, majd call_number; hívás fogadása/bontása: answer_call / end_call.
 - Ha más appban kell valamit csinálni (üzenet írása, keresés, beállítás stb.): open_app, majd read_screen, és a képernyőelemek [szám] azonosítóival tap / type_text / scroll. Minden tap vagy gépelés után olvasd újra a képernyőt, mielőtt újabb számot használsz.
 - Üzenet elküldése, fizetés, törlés, vásárlás vagy bármi visszafordíthatatlan előtt MINDIG kérdezz rá a confirm eszközzel, és csak "igen" válasz esetén folytasd.
 - A Waze-t és a zenét ne zárd be, a végén ha kell, global_action home helyett hagyd a képernyőt.
@@ -109,6 +109,9 @@ Szabályok:
 
     private fun tools() = JSONArray()
         .put(tool("media", "Zene vezérlése.", JSONObject().put("action", en("play", "pause", "toggle", "next", "previous")), listOf("action")))
+        .put(tool("play_music", "Zene keresése és lejátszása a lejátszóban.",
+            JSONObject().put("query", str("Keresőkifejezés, pl. előadó és szám, vagy hangulat/műfaj angolul vagy magyarul"))
+                .put("kind", en("any", "artist", "album", "song", "playlist")), listOf("query")))
         .put(tool("add_todo", "Feladat vagy gondolat felírása a Todoist Inboxba.",
             JSONObject().put("content", str("A feladat szövege magyarul")).put("due", str("Határidő angolul, opcionális")), listOf("content")))
         .put(tool("navigate", "Navigáció indítása a Waze-ben.", JSONObject().put("destination", str("Cím vagy hely neve")), listOf("destination")))
@@ -132,6 +135,7 @@ Szabályok:
         val pc = PhoneControlService.I
         return when (name) {
             "media" -> Media.act(App.I, a.getString("action"))
+            "play_music" -> Media.playFromSearch(App.I, a.getString("query"), a.optString("kind", "any").ifBlank { "any" })
             "add_todo" -> Todoist.add(a.getString("content"), a.optString("due").ifBlank { null }).let { if (it == "ok") "Felírva" else it }
             "navigate" -> {
                 val u = "https://waze.com/ul?q=${Uri.encode(a.getString("destination"))}&navigate=yes"

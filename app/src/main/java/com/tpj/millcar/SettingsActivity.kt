@@ -47,6 +47,27 @@ class SettingsActivity : Activity() {
             preview.scale = v / 100f; preview.invalidate(); App.I.setPref("app_scale", (v / 100f).toString())
         }
 
+        add(button(animText()) {}.also { b -> b.setOnClickListener {
+            val p = App.I.pref("anim_pulse", "1") == "1"; val r = App.I.pref("anim_run", "1") == "1"
+            // sorrend: mindkettő → csak lüktetés → csak körbefutó → nincs
+            val (np, nr) = when { p && r -> true to false; p -> false to true; r -> false to false; else -> true to true }
+            App.I.setPref("anim_pulse", if (np) "1" else "0"); App.I.setPref("anim_run", if (nr) "1" else "0")
+            b.text = animText()
+        } })
+
+        head("Lejátszási listák")
+        add(label("Soronként egy lista neve, ahogy a zeneappban szerepel. A zenepanel Listák gombja ezeket mutatja.", 14f, DIM))
+        val lists = add(EditText(this).apply {
+            setText(App.I.pref("playlists")); setTextColor(FG); setHintTextColor(DIM)
+            hint = "Reggeli út\nTéli\nKarácsony"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+        })
+        add(button("Listák mentése", bg = ACC) {
+            App.I.setPref("playlists", lists.text.toString().trim())
+            Toast.makeText(this, "Mentve", Toast.LENGTH_SHORT).show()
+        })
+
         head("Kezdőoldal és telefon")
         add(button("Kezdőoldal appjai (kipipálás)") { pickHomeApps() })
         add(button("Kedvenc névjegyek (kipipálás)") { pickFavorites() })
@@ -147,6 +168,11 @@ class SettingsActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { refresh() }
+
+    private fun animText(): String {
+        val p = App.I.pref("anim_pulse", "1") == "1"; val r = App.I.pref("anim_run", "1") == "1"
+        return "Izzás animáció: " + when { p && r -> "lüktetés + körbefutó fény"; p -> "csak lüktetés"; r -> "csak körbefutó fény"; else -> "kikapcsolva" }
+    }
 
     private fun slider(title: String, min: Int, max: Int, value: Int, unit: String, onChange: (Int) -> Unit) {
         val tv = add(label("$title: $value$unit", 15f, DIM))
